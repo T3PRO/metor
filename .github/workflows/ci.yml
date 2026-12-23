@@ -1,0 +1,39 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: metor
+          POSTGRES_PASSWORD: metor-ci-only
+          POSTGRES_DB: metor_ci
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U metor -d metor_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --extra dev
+      - run: uv run ruff check .
+      - run: uv run pytest
+      - name: Verify PostgreSQL migration
+        env:
+          DATABASE_URL: postgresql+psycopg2://metor:metor-ci-only@127.0.0.1:5432/metor_ci
+        run: |
+          export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          uv run alembic upgrade head
+          uv run alembic check
